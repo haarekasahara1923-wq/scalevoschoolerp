@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { formatCurrency } from '@/lib/utils'
 import { downloadCSV, generateAndPrintPDF } from '@/lib/reportExport'
-import { generateReceiptPDF, convertToWords } from '@/lib/receiptPdf'
+import { generateReceiptPDF, generateBulkReceiptsPDF, convertToWords } from '@/lib/receiptPdf'
 
 interface Student {
     id: string
@@ -88,6 +88,63 @@ export default function FeesPage() {
         notes: '',
         processing: false,
     })
+
+    // Bulk Fee Receipts Print Modal (Till Date / Date Range)
+    const todayStr = new Date().toISOString().split('T')[0]
+    const [bulkReceiptModal, setBulkReceiptModal] = useState<{
+        open: boolean
+        from: string
+        to: string
+        receipts: any[]
+        loading: boolean
+    }>({
+        open: false,
+        from: '',
+        to: todayStr,
+        receipts: [],
+        loading: false,
+    })
+
+    const fetchBulkReceipts = async (fromVal: string, toVal: string) => {
+        if (!token) return
+        setBulkReceiptModal(prev => ({ ...prev, loading: true }))
+        try {
+            const params = new URLSearchParams({ order: 'asc' })
+            if (fromVal) params.set('from', fromVal)
+            if (toVal) params.set('to', toVal)
+            const res = await fetch(`/api/payments?${params.toString()}`, {
+                headers: { Authorization: `Bearer ${token}` }
+            })
+            const data = await res.json()
+            if (data.success) {
+                setBulkReceiptModal(prev => ({ ...prev, receipts: data.data || [], loading: false }))
+            } else {
+                setBulkReceiptModal(prev => ({ ...prev, receipts: [], loading: false }))
+            }
+        } catch {
+            setBulkReceiptModal(prev => ({ ...prev, receipts: [], loading: false }))
+        }
+    }
+
+    const openBulkReceiptModal = () => {
+        const toVal = new Date().toISOString().split('T')[0]
+        setBulkReceiptModal({ open: true, from: '', to: toVal, receipts: [], loading: true })
+        fetchBulkReceipts('', toVal)
+    }
+
+    const handleBulkPrintAll = () => {
+        const list = bulkReceiptModal.receipts
+        if (!list || list.length === 0) return
+        const items = list.map(p => ({
+            receipt: p,
+            student: p.studentDetails || { fullName: p.studentName },
+            installmentLabel: p.installmentLabel || p.notes || 'Fee Installment',
+        }))
+        const rangeText = bulkReceiptModal.from
+            ? `${bulkReceiptModal.from} to ${bulkReceiptModal.to || todayStr}`
+            : `Till ${bulkReceiptModal.to || todayStr}`
+        generateBulkReceiptsPDF(items, tenant, rangeText)
+    }
 
     const fetchStudents = () => {
         fetch('/api/students', { headers: { Authorization: `Bearer ${token}` } })
@@ -424,7 +481,10 @@ export default function FeesPage() {
                     <h1 className="page-title">💰 Fee Management</h1>
                     <p className="page-subtitle">Track and manage student fees</p>
                 </div>
-                <div style={{ display: 'flex', gap: '10px' }}>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                    <button onClick={openBulkReceiptModal} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '9px 14px', background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: '700' }}>
+                        <span>🧾</span> Print All Receipts (PDF)
+                    </button>
                     <button onClick={handleExportCSV} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '9px 14px' }}>
                         <span>⬇️</span> Download CSV
                     </button>
@@ -1374,6 +1434,196 @@ export default function FeesPage() {
                                         ? <><div className="spinner" style={{ width: '16px', height: '16px', borderWidth: '2px', margin: 0 }} /> Allocating &amp; Depositing…</>
                                         : <>💳 Deposit &amp; Print A4 Duplicate Receipt</>}
                                 </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ── BULK FEE RECEIPTS PRINT / PDF MODAL (TILL DATE / DATE RANGE) ── */}
+            {bulkReceiptModal.open && (
+                <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setBulkReceiptModal(prev => ({ ...prev, open: false }))}>
+                    <div className="modal" style={{ maxWidth: '820px', width: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
+                        <div className="modal-header">
+                            <div>
+                                <h3 className="modal-title">🧾 Print / Download Fee Receipts (Office + Parent Copy)</h3>
+                                <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                    Select date range (or leave &quot;From&quot; blank for all receipts till selected date). Each receipt prints on 1 A4 page: Office Copy (top) + Parent Copy (bottom).
+                                </p>
+                            </div>
+                            <button className="modal-close" onClick={() => setBulkReceiptModal(prev => ({ ...prev, open: false }))}>✕</button>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            {/* Calendar Date Selection & Presets */}
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', padding: '14px', background: 'var(--surface-2)', borderRadius: '12px', border: '1px solid var(--border)' }}>
+                                <div>
+                                    <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: '5px' }}>
+                                        From Date (Optional)
+                                    </label>
+                                    <input
+                                        type="date"
+                                        className="input"
+                                        value={bulkReceiptModal.from}
+                                        onChange={e => {
+                                            const val = e.target.value
+                                            setBulkReceiptModal(prev => ({ ...prev, from: val }))
+                                            fetchBulkReceipts(val, bulkReceiptModal.to)
+                                        }}
+                                        style={{ width: '100%' }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: '5px' }}>
+                                        Till Date *
+                                    </label>
+                                    <input
+                                        type="date"
+                                        className="input"
+                                        value={bulkReceiptModal.to}
+                                        onChange={e => {
+                                            const val = e.target.value
+                                            setBulkReceiptModal(prev => ({ ...prev, to: val }))
+                                            fetchBulkReceipts(bulkReceiptModal.from, val)
+                                        }}
+                                        style={{ width: '100%' }}
+                                    />
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: '6px' }}>
+                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => {
+                                                const to = new Date().toISOString().split('T')[0]
+                                                setBulkReceiptModal(prev => ({ ...prev, from: '', to }))
+                                                fetchBulkReceipts('', to)
+                                            }}
+                                        >
+                                            All Till Today
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => {
+                                                const today = new Date().toISOString().split('T')[0]
+                                                setBulkReceiptModal(prev => ({ ...prev, from: today, to: today }))
+                                                fetchBulkReceipts(today, today)
+                                            }}
+                                        >
+                                            Today
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => {
+                                                const now = new Date()
+                                                const first = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
+                                                const to = now.toISOString().split('T')[0]
+                                                setBulkReceiptModal(prev => ({ ...prev, from: first, to }))
+                                                fetchBulkReceipts(first, to)
+                                            }}
+                                        >
+                                            This Month
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Summary + Print All Action */}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', padding: '12px 16px', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.25)', borderRadius: '12px' }}>
+                                <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
+                                    <div>
+                                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '700' }}>RECEIPTS FOUND</div>
+                                        <div style={{ fontSize: '20px', fontWeight: '800', color: '#818cf8' }}>{bulkReceiptModal.receipts.length}</div>
+                                    </div>
+                                    <div>
+                                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '700' }}>TOTAL AMOUNT</div>
+                                        <div style={{ fontSize: '20px', fontWeight: '800', color: '#10b981' }}>
+                                            {formatCurrency(bulkReceiptModal.receipts.reduce((s, r) => s + (r.amount || 0), 0))}
+                                        </div>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleBulkPrintAll}
+                                    disabled={bulkReceiptModal.loading || bulkReceiptModal.receipts.length === 0}
+                                    className="btn btn-primary"
+                                    style={{
+                                        background: bulkReceiptModal.receipts.length === 0 ? '#374151' : 'linear-gradient(135deg, #10b981, #059669)',
+                                        fontWeight: '800',
+                                        padding: '10px 18px',
+                                        fontSize: '13px',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '8px',
+                                        cursor: bulkReceiptModal.receipts.length === 0 ? 'not-allowed' : 'pointer',
+                                    }}
+                                >
+                                    🖨️ Download / Print All ({bulkReceiptModal.receipts.length} Pages PDF)
+                                </button>
+                            </div>
+
+                            {/* Preview Table with Individual One-by-One Print */}
+                            <div style={{ border: '1px solid var(--border)', borderRadius: '12px', overflow: 'hidden', maxHeight: '340px', overflowY: 'auto' }}>
+                                {bulkReceiptModal.loading ? (
+                                    <div style={{ padding: '40px', textAlign: 'center' }}>
+                                        <div className="spinner" style={{ margin: '0 auto' }} />
+                                    </div>
+                                ) : bulkReceiptModal.receipts.length === 0 ? (
+                                    <div style={{ padding: '36px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
+                                        No fee receipts found for the selected date range.
+                                    </div>
+                                ) : (
+                                    <table>
+                                        <thead>
+                                            <tr>
+                                                <th>Receipt No.</th>
+                                                <th>Date</th>
+                                                <th>Student</th>
+                                                <th>Scholar No.</th>
+                                                <th>Mode</th>
+                                                <th>Amount</th>
+                                                <th>Single Print</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {bulkReceiptModal.receipts.map((p: any) => (
+                                                <tr key={p.id}>
+                                                    <td style={{ fontFamily: 'monospace', fontWeight: '700', color: '#818cf8' }}>{p.receiptNo || 'N/A'}</td>
+                                                    <td style={{ fontSize: '12px' }}>{new Date(p.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
+                                                    <td style={{ fontWeight: '600', fontSize: '13px' }}>{p.studentName}</td>
+                                                    <td style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{p.studentDetails?.scholarNo || p.studentDetails?.studentId || '—'}</td>
+                                                    <td><span className="badge badge-info" style={{ fontSize: '10px' }}>{p.mode}</span></td>
+                                                    <td style={{ fontWeight: '700', color: '#10b981' }}>{formatCurrency(p.amount)}</td>
+                                                    <td>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => generateReceiptPDF({
+                                                                receipt: p,
+                                                                student: p.studentDetails || { fullName: p.studentName },
+                                                                tenant,
+                                                                installmentLabel: p.installmentLabel || p.notes || 'Fee Installment',
+                                                            })}
+                                                            style={{
+                                                                padding: '4px 10px',
+                                                                fontSize: '11px',
+                                                                fontWeight: '700',
+                                                                borderRadius: '6px',
+                                                                border: '1px solid var(--border)',
+                                                                background: 'var(--surface-2)',
+                                                                color: 'var(--text-primary)',
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            🖨️ Print
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                )}
                             </div>
                         </div>
                     </div>

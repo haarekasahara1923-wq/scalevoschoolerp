@@ -544,3 +544,260 @@ window.onload = function() {
     win.document.close()
   }
 }
+
+/**
+ * Bulk A4 Duplicate Receipts PDF Generator
+ * Renders multiple receipts in one printable document (1 receipt per A4 page:
+ * Upper Half = OFFICE COPY, Lower Half = PARENT COPY).
+ */
+export function generateBulkReceiptsPDF(
+  items: Omit<ReceiptOptions, 'tenant' | 'win' | 'parentOnly'>[],
+  tenant: any,
+  subtitle = ''
+) {
+  if (!items || items.length === 0) return
+
+  const schoolName = tenant?.name || process.env.NEXT_PUBLIC_SCHOOL_NAME || 'RSS Public School'
+  const schoolAddress = tenant?.address || process.env.NEXT_PUBLIC_SCHOOL_ADDRESS || 'Ayodhya Nagari, AB Road, Gol Pahadiya, Lashkar, Gwalior (MP)'
+  const schoolPhone = tenant?.phone || process.env.NEXT_PUBLIC_SCHOOL_PHONE || '8962678915'
+  const logoUrl = tenant?.logo || ''
+  const directorSign = tenant?.directorSign || ''
+  const schoolCode = tenant?.schoolCode || ''
+
+  const modeLabels: Record<string, string> = {
+    CASH: 'Cash', UPI: 'UPI', BANK_TRANSFER: 'Bank Transfer',
+    CHEQUE: 'Cheque', CARD: 'Card', ONLINE: 'Online',
+  }
+
+  const totalAmount = items.reduce((sum, item) => sum + parseFloat(item.receipt?.amount || 0), 0)
+
+  const pagesHtml = items.map((item) => {
+    const { receipt, student, installmentLabel = 'Fee Installment', distributions, isCollective } = item
+    const depositDate = receipt.createdAt
+      ? new Date(receipt.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+      : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    const paidAmount = parseFloat(receipt.amount || 0)
+    const modeLabel = modeLabels[receipt.mode] || receipt.mode || 'Cash'
+    const amtWords = convertToWords(paidAmount)
+    const hasDistributions = Boolean(distributions && distributions.length > 0)
+    const collectiveFlag = isCollective || hasDistributions
+
+    const renderCard = (copyType: 'OFFICE COPY' | 'PARENT COPY') => {
+      const isOffice = copyType === 'OFFICE COPY'
+      const badgeColor = isOffice ? '#1e3a8a' : '#065f46'
+      const badgeBg = isOffice ? '#dbeafe' : '#d1fae5'
+
+      const studentNameDisplay = hasDistributions
+        ? `Family / Siblings (${distributions!.length} Students: ${distributions!.map(d => d.studentName).join(', ')})`
+        : student.fullName
+      const scholarNoDisplay = hasDistributions
+        ? (distributions!.map(d => d.scholarNo).filter(s => s && s !== '-').join(', ') || '—')
+        : (student.scholarNo || student.studentId || '—')
+      const classDisplay = hasDistributions
+        ? Array.from(new Set(distributions!.map(d => d.class))).join(', ')
+        : (student.courseName || student.course?.name || student.class || '—')
+
+      const tableHeaders = hasDistributions
+        ? `<tr>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:center;width:24px;">#</th>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:left;">Student / Sibling Details</th>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:left;">Class</th>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:right;">Pre Due</th>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:right;">Deposited (₹)</th>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:right;">Remaining</th>
+          </tr>`
+        : `<tr>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:center;width:24px;">#</th>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:left;" colspan="2">Description</th>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:left;">Type</th>
+            <th style="padding:4px 6px;font-size:12.5px;text-align:right;">Amount (₹)</th>
+          </tr>`
+
+      const tableBody = hasDistributions
+        ? distributions!.map((d: any, i: number) => `
+            <tr>
+              <td style="padding:4px 6px;font-size:13px;border-bottom:1px solid #cbd5e1;text-align:center;">${i + 1}</td>
+              <td style="padding:4px 6px;font-size:14px;border-bottom:1px solid #cbd5e1;font-weight:700;">
+                ${d.studentName} ${d.scholarNo && d.scholarNo !== '-' ? `[Sch: ${d.scholarNo}]` : ''}
+              </td>
+              <td style="padding:4px 6px;font-size:13px;border-bottom:1px solid #cbd5e1;">${d.class}</td>
+              <td style="padding:4px 6px;font-size:13px;border-bottom:1px solid #cbd5e1;text-align:right;color:#dc2626;">₹${(d.previousOutstanding ?? 0).toLocaleString('en-IN')}</td>
+              <td style="padding:4px 6px;font-size:14px;border-bottom:1px solid #cbd5e1;text-align:right;font-weight:800;color:#059669;">₹${parseFloat(d.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+              <td style="padding:4px 6px;font-size:13px;border-bottom:1px solid #cbd5e1;text-align:right;font-weight:700;color:${(d.newOutstanding ?? 0) > 0 ? '#f59e0b' : '#059669'};">₹${(d.newOutstanding ?? 0).toLocaleString('en-IN')}</td>
+            </tr>`).join('')
+        : `<tr>
+            <td style="padding:4px 6px;font-size:13px;border-bottom:1px solid #cbd5e1;text-align:center;">1</td>
+            <td style="padding:4px 6px;font-size:14px;border-bottom:1px solid #cbd5e1;font-weight:700;" colspan="2">${installmentLabel}</td>
+            <td style="padding:4px 6px;font-size:13px;border-bottom:1px solid #cbd5e1;">Fee Deposit</td>
+            <td style="padding:4px 6px;font-size:14px;border-bottom:1px solid #cbd5e1;text-align:right;font-weight:800;color:#059669;">₹${paidAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+          </tr>`
+
+      const tableFooter = hasDistributions
+        ? `<tr>
+            <td colspan="4" style="padding:4px 6px;font-size:13.5px;font-weight:700;text-align:right;">Total Collective Amount Received:</td>
+            <td style="padding:4px 6px;font-size:15px;font-weight:900;color:#059669;text-align:right;">₹${paidAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+            <td style="padding:4px 6px;font-size:13px;font-weight:800;color:#dc2626;text-align:right;">₹${distributions!.reduce((s: number, x: any) => s + (x.newOutstanding ?? 0), 0).toLocaleString('en-IN')}</td>
+          </tr>`
+        : `<tr>
+            <td colspan="4" style="padding:4px 6px;font-size:13.5px;font-weight:700;text-align:right;">Total Amount Received:</td>
+            <td style="padding:4px 6px;font-size:15px;font-weight:900;color:#059669;text-align:right;">₹${paidAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+          </tr>`
+
+      return `
+      <div class="receipt-card">
+        <div class="r-head">
+          <div class="r-logo">${logoUrl ? `<img src="${logoUrl}" alt="Logo" onerror="this.parentElement.textContent='🏫'"/>` : '🏫'}</div>
+          <div class="r-school">
+            <div class="r-school-name">${schoolName.toUpperCase()}</div>
+            <div class="r-school-sub">
+              ${schoolAddress ? `📍 ${schoolAddress}` : ''}
+              ${schoolPhone ? ` &nbsp;•&nbsp; 📞 ${schoolPhone}` : ''}
+              ${schoolCode ? ` &nbsp;•&nbsp; Code: ${schoolCode}` : ''}
+            </div>
+          </div>
+          <div class="r-rec-badge">
+            <div class="r-copy-tag" style="background:${badgeBg};color:${badgeColor};border:1.5px solid ${badgeColor};">${copyType}</div>
+            <div class="r-rec-no">${receipt.receiptNo || 'N/A'}</div>
+            <div class="r-rec-dt">${depositDate}</div>
+          </div>
+        </div>
+        <div class="r-band">
+          <span>✦ ${collectiveFlag ? 'COLLECTIVE SIBLINGS FAMILY FEE RECEIPT' : 'STUDENT FEE PAYMENT RECEIPT'} ✦</span>
+          <span class="r-band-pill">${copyType}</span>
+        </div>
+        <div class="r-grid">
+          <div class="r-cell" style="${hasDistributions ? 'grid-column: span 2;' : ''}">
+            <span class="r-lbl">Student / Family:</span>
+            <span class="r-val" style="color:#1a3c5e;">${studentNameDisplay}</span>
+          </div>
+          <div class="r-cell">
+            <span class="r-lbl">Scholar No(s):</span>
+            <span class="r-val" style="color:#1a3c5e;">${scholarNoDisplay}</span>
+          </div>
+          <div class="r-cell">
+            <span class="r-lbl">Class:</span>
+            <span class="r-val">${classDisplay}</span>
+          </div>
+          <div class="r-cell">
+            <span class="r-lbl">Father's Name:</span>
+            <span class="r-val">${student.fatherName || '—'}</span>
+          </div>
+          <div class="r-cell">
+            <span class="r-lbl">Contact / Mode:</span>
+            <span class="r-val">${student.parentPhone || student.phone || '—'} (${modeLabel})</span>
+          </div>
+        </div>
+        <table class="r-table">
+          <thead>${tableHeaders}</thead>
+          <tbody>${tableBody}</tbody>
+          <tfoot>${tableFooter}</tfoot>
+        </table>
+        <div class="r-words"><strong>Amount in Words:</strong> ${amtWords}</div>
+        <div class="r-foot">
+          <div class="r-stamp">PAID</div>
+          <div class="r-note">
+            • Computer-generated duplicate receipt. Valid for school records.<br/>
+            • Retain this receipt for fee clearance confirmation.
+          </div>
+          <div class="r-sig">
+            <div class="r-sig-line">${directorSign ? `<img src="${directorSign}" alt="Sign"/>` : ''}</div>
+            <div class="r-sig-lbl">Authorized Signatory</div>
+            <div class="r-sig-sub">${schoolName}</div>
+          </div>
+        </div>
+      </div>`
+    }
+
+    return `
+    <div class="a4-container">
+      ${renderCard('OFFICE COPY')}
+      <div class="cut-line">
+        <span>✂ - - - - - - - - - - - - - - - - - - - - - - - - Cut Along This Line - - - - - - - - - - - - - - - - - - - - - - - - ✂</span>
+      </div>
+      ${renderCard('PARENT COPY')}
+    </div>`
+  }).join('')
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<title>Bulk Fee Receipts (${items.length} Receipts)</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap');
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#e2e8f0;font-family:'Inter',-apple-system,sans-serif;color:#0f172a;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.no-print{position:sticky;top:0;z-index:100;background:#1e293b;color:#fff;padding:10px 20px;display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,0.25);}
+.no-print button{background:#10b981;color:#fff;border:none;padding:8px 20px;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;}
+.no-print button:hover{background:#059669;}
+.a4-container{width:200mm;height:285mm;margin:12px auto;background:#fff;padding:2mm;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 4px 16px rgba(0,0,0,0.12);overflow:hidden;}
+.receipt-card{height:137mm;border:1.5px solid #1e293b;border-radius:6px;padding:7px 11px;display:flex;flex-direction:column;justify-content:space-between;background:#fff;overflow:hidden;}
+.r-head{display:flex;align-items:center;gap:10px;border-bottom:1.5px solid #e2e8f0;padding-bottom:4px;}
+.r-logo{width:40px;height:40px;border-radius:6px;background:#f8fafc;border:1px solid #cbd5e1;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;overflow:hidden;}
+.r-logo img{width:100%;height:100%;object-fit:contain;}
+.r-school{flex:1;min-width:0;}
+.r-school-name{font-size:15px;font-weight:900;color:#1a3c5e;letter-spacing:0.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.r-school-sub{font-size:11px;color:#475569;margin-top:1px;font-weight:500;}
+.r-rec-badge{text-align:right;flex-shrink:0;}
+.r-copy-tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:800;letter-spacing:0.5px;margin-bottom:2px;}
+.r-rec-no{font-size:14px;font-weight:900;color:#0f172a;font-family:monospace;}
+.r-rec-dt{font-size:11.5px;color:#475569;font-weight:600;}
+.r-band{background:#1a3c5e;color:#fff;padding:3px 10px;border-radius:4px;font-size:11.5px;font-weight:800;letter-spacing:0.8px;display:flex;justify-content:space-between;align-items:center;margin:3px 0;}
+.r-band-pill{background:rgba(255,255,255,0.2);padding:1px 7px;border-radius:3px;font-size:10.5px;}
+.r-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;padding:4px 8px;margin-bottom:3px;}
+.r-cell{display:flex;align-items:baseline;gap:4px;white-space:nowrap;overflow:hidden;}
+.r-lbl{font-size:12px;color:#64748b;font-weight:600;}
+.r-val{font-size:13.5px;color:#0f172a;font-weight:800;overflow:hidden;text-overflow:ellipsis;}
+.r-table{width:100%;border-collapse:collapse;border:1px solid #cbd5e1;margin-bottom:3px;}
+.r-table thead tr{background:#f1f5f9;border-bottom:1.5px solid #94a3b8;color:#1e293b;}
+.r-table tfoot tr{background:#f8fafc;border-top:1.5px solid #94a3b8;}
+.r-words{background:#fffbeb;border:1px dashed #d97706;border-radius:4px;padding:3px 8px;font-size:12.5px;color:#78350f;margin-bottom:3px;}
+.r-foot{display:flex;justify-content:space-between;align-items:flex-end;padding-top:2px;}
+.r-stamp{border:2px solid #059669;color:#059669;padding:2px 10px;border-radius:4px;font-size:13px;font-weight:900;letter-spacing:1.5px;transform:rotate(-4deg);opacity:0.85;}
+.r-note{font-size:11px;color:#64748b;line-height:1.35;flex:1;padding:0 12px;}
+.r-sig{text-align:center;min-width:130px;}
+.r-sig-line{width:130px;height:20px;border-bottom:1px solid #334155;margin-bottom:2px;display:flex;align-items:flex-end;justify-content:center;}
+.r-sig-line img{max-height:18px;max-width:120px;object-fit:contain;}
+.r-sig-lbl{font-size:12px;font-weight:800;color:#0f172a;text-transform:uppercase;}
+.r-sig-sub{font-size:10.5px;color:#64748b;}
+.cut-line{display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#64748b;height:5mm;margin:1mm 0;user-select:none;}
+@page{size:A4 portrait;margin:4mm 5mm;}
+@media print{
+  html,body{background:#fff !important;margin:0 !important;padding:0 !important;}
+  .no-print{display:none !important;}
+  .a4-container{width:100% !important;max-width:200mm !important;height:285mm !important;max-height:285mm !important;margin:0 auto !important;padding:0 !important;box-shadow:none !important;page-break-after:always !important;break-after:page !important;page-break-inside:avoid !important;break-inside:avoid !important;}
+  .a4-container:last-child{page-break-after:auto !important;break-after:auto !important;}
+  .receipt-card{height:137mm !important;max-height:137mm !important;}
+  .cut-line{height:5mm !important;max-height:5mm !important;margin:1mm 0 !important;}
+}
+</style>
+</head>
+<body>
+<div class="no-print">
+  <div>
+    <strong>🧾 Bulk Fee Receipts (${items.length} Pages)</strong>
+    ${subtitle ? `<span style="margin-left:10px;opacity:0.8;">${subtitle}</span>` : ''}
+    <span style="margin-left:12px;color:#34d399;font-weight:700;">Total: ₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+  </div>
+  <button onclick="window.print()">🖨️ Print All / Save as PDF</button>
+</div>
+${pagesHtml}
+<script>
+window.onload = function() {
+  setTimeout(function() {
+    window.print();
+  }, 450);
+};
+</script>
+</body>
+</html>`
+
+  const win = window.open('', '_blank', 'width=980,height=760')
+  if (!win) {
+    alert('Please allow popups for this site to view and download receipts.')
+    return
+  }
+  win.document.open()
+  win.document.write(html)
+  win.document.close()
+}
