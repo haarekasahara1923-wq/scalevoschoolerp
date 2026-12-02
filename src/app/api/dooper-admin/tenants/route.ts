@@ -113,46 +113,41 @@ export async function PUT(req: NextRequest) {
 
         if (action === 'markPaid') {
             const { plan } = body
-            const selectedPlan = plan || 'MONTHLY'
+            const VALID_PLANS = ['MONTHLY', 'YEARLY', 'THREE_YEARLY']
+            const selectedPlan = VALID_PLANS.includes(plan) ? plan : 'MONTHLY'
             const PLAN_MONTHS: Record<string, number> = { MONTHLY: 1, YEARLY: 12, THREE_YEARLY: 36 }
             const PLAN_AMOUNTS: Record<string, number> = { MONTHLY: 599, YEARLY: 5000, THREE_YEARLY: 12000 }
             const months = PLAN_MONTHS[selectedPlan] || 1
             const amount = PLAN_AMOUNTS[selectedPlan] || 599
 
             const now = new Date()
-            const periodEnd = new Date()
+            const periodEnd = new Date(now)
             periodEnd.setMonth(periodEnd.getMonth() + months)
 
-            // Upsert subscription
-            const existing = await prisma.subscription.findUnique({ where: { tenantId } })
-            if (existing) {
-                await prisma.subscription.update({
-                    where: { tenantId },
-                    data: {
-                        plan: selectedPlan as any,
-                        status: 'ACTIVE',
-                        currentPeriodStart: now,
-                        currentPeriodEnd: periodEnd,
-                        amount,
-                        paidAt: now,
-                        markedPaidByAdmin: true,
-                    }
-                })
-            } else {
-                await prisma.subscription.create({
-                    data: {
-                        tenantId,
-                        plan: selectedPlan as any,
-                        status: 'ACTIVE',
-                        currentPeriodStart: now,
-                        currentPeriodEnd: periodEnd,
-                        amount,
-                        paidAt: now,
-                        markedPaidByAdmin: true,
-                    }
-                })
-            }
-            // Also activate tenant and super admin user so they can login immediately
+            await prisma.subscription.upsert({
+                where: { tenantId },
+                update: {
+                    plan: selectedPlan as any,
+                    status: 'ACTIVE',
+                    currentPeriodStart: now,
+                    currentPeriodEnd: periodEnd,
+                    amount,
+                    paidAt: now,
+                    markedPaidByAdmin: true,
+                },
+                create: {
+                    tenantId,
+                    plan: selectedPlan as any,
+                    status: 'ACTIVE',
+                    currentPeriodStart: now,
+                    currentPeriodEnd: periodEnd,
+                    amount,
+                    paidAt: now,
+                    markedPaidByAdmin: true,
+                }
+            })
+
+            // Also activate tenant and all its users so they can login immediately
             await prisma.tenant.update({ where: { id: tenantId }, data: { isActive: true } })
             await prisma.user.updateMany({ where: { tenantId }, data: { isActive: true } })
 

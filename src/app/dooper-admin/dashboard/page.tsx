@@ -145,17 +145,32 @@ export default function DooperDashboard() {
   }
 
   const handleMarkPaid = async () => {
-    if (!selectedTenant) return
+    if (!selectedTenant || !token) return
     setActionLoading(true)
-    const res = await fetch('/api/dooper-admin/tenants', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ tenantId: selectedTenant.id, action: 'markPaid', plan: markPaidPlan })
-    })
-    const data = await res.json()
-    if (data.success) { showMsg(data.message); setModal(null); fetchData() }
-    else showMsg(data.error || 'Failed')
-    setActionLoading(false)
+    try {
+      const res = await fetch('/api/dooper-admin/tenants', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ tenantId: selectedTenant.id, action: 'markPaid', plan: markPaidPlan })
+      })
+      if (res.status === 401) {
+        localStorage.removeItem('dooper_token')
+        router.replace('/dooper-admin')
+        return
+      }
+      const data = await res.json()
+      if (data.success) {
+        showMsg(data.message)
+        setModal(null)
+        await fetchData()
+      } else {
+        showMsg(`Error: ${data.error || 'Failed to mark paid'}`)
+      }
+    } catch {
+      showMsg('Error: Network error while marking paid')
+    } finally {
+      setActionLoading(false)
+    }
   }
 
   const logout = () => {
@@ -172,7 +187,8 @@ export default function DooperDashboard() {
 
   const openMarkPaid = (t: Tenant) => {
     setSelectedTenant(t)
-    setMarkPaidPlan('MONTHLY')
+    const validPlans = ['MONTHLY', 'YEARLY', 'THREE_YEARLY']
+    setMarkPaidPlan(validPlans.includes(t.plan) ? t.plan : 'MONTHLY')
     setModal('markPaid')
   }
 
@@ -379,7 +395,7 @@ export default function DooperDashboard() {
                           </td>
                           {/* Payment Status */}
                           <td>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
                               <span style={{ display: 'inline-flex', alignItems: 'center', padding: '3px 8px', borderRadius: '20px', fontSize: '10px', fontWeight: '700', background: subStatus.bg, color: subStatus.text, border: `1px solid ${subStatus.border}`, whiteSpace: 'nowrap' }}>
                                 {subStatus.label}
                               </span>
@@ -387,6 +403,14 @@ export default function DooperDashboard() {
                                 <span style={{ fontSize: '9px', color: '#fbbf24', background: 'rgba(251,191,36,0.1)', padding: '2px 6px', borderRadius: '4px', border: '1px solid rgba(251,191,36,0.2)' }}>
                                   Admin Override
                                 </span>
+                              )}
+                              {t.subscriptionStatus !== 'ACTIVE' && (
+                                <button
+                                  onClick={() => openMarkPaid(t)}
+                                  style={{ padding: '3px 8px', background: 'rgba(16,185,129,0.16)', border: '1px solid rgba(16,185,129,0.4)', borderRadius: '5px', color: '#34d399', fontSize: '10px', fontWeight: '800', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                                >
+                                  ✅ Mark Paid
+                                </button>
                               )}
                             </div>
                           </td>
@@ -458,11 +482,15 @@ export default function DooperDashboard() {
             </div>
 
             <div style={{ marginBottom: '20px' }}>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: 'rgba(255,255,255,0.5)', marginBottom: '8px' }}>Select Plan *</label>
-              <select value={markPaidPlan} onChange={e => setMarkPaidPlan(e.target.value)}>
-                <option value="MONTHLY">Monthly — ₹599 (1 Month)</option>
-                <option value="YEARLY">Yearly — ₹5,000 (12 Months)</option>
-                <option value="THREE_YEARLY">3-Year — ₹12,000 (36 Months)</option>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: 'rgba(255,255,255,0.6)', marginBottom: '8px' }}>Select Plan *</label>
+              <select
+                value={markPaidPlan}
+                onChange={e => setMarkPaidPlan(e.target.value)}
+                style={{ width: '100%', padding: '12px 14px', background: '#161224', border: '1px solid rgba(16,185,129,0.35)', borderRadius: '10px', color: 'white', fontSize: '14px', outline: 'none', cursor: 'pointer' }}
+              >
+                <option value="MONTHLY" style={{ background: '#161224', color: 'white' }}>Monthly — ₹599 (1 Month)</option>
+                <option value="YEARLY" style={{ background: '#161224', color: 'white' }}>Yearly — ₹5,000 (12 Months)</option>
+                <option value="THREE_YEARLY" style={{ background: '#161224', color: 'white' }}>3-Year — ₹12,000 (36 Months)</option>
               </select>
             </div>
 
